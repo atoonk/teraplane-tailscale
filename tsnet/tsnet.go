@@ -672,7 +672,12 @@ func (s *Server) close() {
 	}
 
 	wg.Wait()
-	s.sys.Bus.Get().Close()
+	if s.sys != nil {
+		// s.sys is assigned partway through start(); Close on a Server whose
+		// start failed early (e.g. no state dir derivable) reaches here with
+		// it still nil. Guard like every other field above. (Teraplane patch.)
+		s.sys.Bus.Get().Close()
+	}
 }
 
 func (s *Server) doInit() {
