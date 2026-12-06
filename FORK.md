@@ -1,10 +1,11 @@
 # Why this fork exists
 
 This is upstream tailscale.com at commit `cd34d441b` (v1.103.0-pre) plus a
-small patch series (~150 changed lines across 9 files, enumerated below), on
-branch `teraplane`. It exists for one reason: **Teraplane** (a userspace Go
-forwarding plane, github.com/atoonk/teraplane) terminates Tailscale entirely
-inside its own dataplane, and upstream exposes a seam for only half of that.
+small patch series (about 260 added lines across 8 Go files, two of them
+tests, all enumerated below), on branch `teraplane`. It exists for one
+reason: **Teraplane** (a userspace Go forwarding plane,
+github.com/atoonk/teraplane) terminates Tailscale entirely inside its own
+dataplane, and upstream exposes a seam for only half of that.
 
 Tailscale's `tsnet.Server.Tun` field already lets an embedder supply the
 device that carries DECRYPTED packets. That is supported, upstream, untouched
@@ -15,10 +16,18 @@ kernel socket is the last kernel dependency in the datapath, and on a NIC the
 dataplane also taps, the router reads back its own ciphertext as foreign
 traffic. The fork removes that last dependency.
 
-Measured effect of the whole integration (both patches, on 10G ixgbe
-hardware, subnet-router pairs): ~2x a stock kernel-mode tailscaled pair
-on one TCP flow, 4-5x on eight flows (8.4 Gbit/s, NIC-bound), with ~3x fewer
-syscalls per gigabyte on the router.
+Measured effect of the whole integration, against stock tailscaled on the
+same machine:
+
+- Small packets: one router forwards 20 million packets per second through
+  the tunnel, where tailscaled forwards about 127,000.
+- Large transfers through a 10G receiver are about the same either way,
+  roughly 8 Gbit/s. The receiver's link is the limit, not the router.
+- On a 100G LAN, with real, unmodified Tailscale clients: 73 Gbit/s of
+  aggregate forwarding, against about 12.5 Gbit/s.
+
+The published figures and how they were measured are at
+https://teraplane.mintlify.app/configuration/tailscale.
 
 ## Patch 1: `PacketListener` on tsnet.Server and wgengine.Config
 
@@ -138,6 +147,16 @@ Pinned by `TestDerpShedNeverDropsWireGuardHandshakes`. Setting
 
 This is the fork's only relay-path change; it does not otherwise alter DERP
 behavior, ordering, or delivery.
+
+## Fix: closing a `tsnet.Server` whose start failed
+
+File: `tsnet/tsnet.go` (+6/-1).
+
+`Server.Close` dereferenced `s.sys`, which is assigned partway through
+`start()`. Closing a server whose start failed early (no state directory
+derivable, for one) panicked. The fix is a nil check, like the checks on the
+fields above it. It does not depend on the patches above and could go
+upstream as it stands.
 
 ## Maintenance
 
